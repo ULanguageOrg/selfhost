@@ -1,0 +1,7 @@
+[submodule "compiler"]
+	path = compiler
+	url = https://github.com/ULanguageOrg/compiler.git
+
+[submodule "runtime"]
+	path = runtime
+	url = https://github.com/ULanguageOrg/runtime.git
