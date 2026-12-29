@@ -36,6 +36,33 @@ jobs:
           "
           echo "Generated $(wc -l < build/compiler.c) lines of C"
 
+      - name: Patch generated C
+        run: |
+          # Remove empty stray 'else {}' blocks the codegen emits after
+          # non-brace lines (a known codegen quirk — these are always empty
+          # and syntactically invalid).
+          python3 -c "
+          with open('build/compiler.c') as f:
+              lines = f.readlines()
+          out = []
+          i = 0
+          removed = 0
+          while i < len(lines):
+              s = lines[i].strip()
+              if s == 'else {' and i > 0 and i + 1 < len(lines):
+                  prev = lines[i-1].strip()
+                  nxt = lines[i+1].strip()
+                  if (prev.endswith(';') or prev == '') and nxt == '}':
+                      i += 2  # skip the else { and }
+                      removed += 1
+                      continue
+              out.append(lines[i])
+              i += 1
+          with open('build/compiler.c', 'w') as f:
+              f.writelines(out)
+          print(f'Patched: removed {removed} stray else blocks')
+          "
+
       - uses: actions/upload-artifact@v4
         with:
           name: generated-c
@@ -119,7 +146,7 @@ jobs:
         run: |
           ${{ matrix.cc }} -Os \
             -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
-            -D_GNU_SOURCE -w \
+            -D_GNU_SOURCE -w -Wno-error=incompatible-pointer-types \
             ${{ matrix.extra_flags || '' }} \
             ${{ matrix.extra_includes || '' }} \
             -I runtime/compiler/u2c/runtime -I runtime/runtime -I build \
@@ -203,7 +230,7 @@ jobs:
 
           /tmp/cosmocc/bin/cosmocc -Os \
             -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
-            -D_GNU_SOURCE -w \
+            -D_GNU_SOURCE -w -Wno-error=incompatible-pointer-types \
             -I runtime/compiler/u2c/runtime -I runtime/runtime -I build -I /tmp/ltm \
             -o u-cosmo build/compiler.c /tmp/ltm/libtommath.a -lm
 
