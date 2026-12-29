@@ -104,16 +104,6 @@ jobs:
             cc: clang
             artifact: u-macos-arm64
 
-          - name: windows-x64
-            os: ubuntu-latest
-            cc: x86_64-w64-mingw32-gcc
-            artifact: u-windows-x64
-            ext: ".exe"
-            extra_includes: "-I compat/win32"
-            setup: |
-              sudo apt-get update
-              sudo apt-get install -y gcc-mingw-w64-x86-64
-
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -225,7 +215,11 @@ jobs:
           cd $GITHUB_WORKSPACE
 
           git clone --depth 1 https://github.com/libtom/libtommath.git /tmp/ltm
-          cd /tmp/ltm && /tmp/cosmocc/bin/cosmocc -O2 -w -c *.c && ar rcs libtommath.a *.o
+          cd /tmp/ltm
+          /tmp/cosmocc/bin/cosmocc -O2 -w -c *.c
+          # cosmocc creates .aarch64/*.o alongside *.o — archive both
+          ar rcs libtommath.a *.o
+          mkdir -p .aarch64 && ar rcs .aarch64/libtommath.a .aarch64/*.o
           cd $GITHUB_WORKSPACE
 
           /tmp/cosmocc/bin/cosmocc -Os \
@@ -273,8 +267,7 @@ jobs:
             | `u-linux-x64` | Linux x86_64 |
             | `u-linux-arm64` | Linux ARM64 |
             | `u-macos-universal` | macOS Intel + Apple Silicon |
-            | `u-windows-x64.exe` | Windows x64 (MinGW) |
-            | `u-cosmo` | Cosmopolitan (any OS) |
+            | `u-cosmo` | Any OS (Linux, macOS, Windows, FreeBSD) |
 
             ```
             tar xzf u-linux-x64.tar.gz && chmod +x u-linux-x64
