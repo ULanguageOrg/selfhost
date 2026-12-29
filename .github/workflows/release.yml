@@ -84,11 +84,13 @@ jobs:
             os: ubuntu-latest
             cc: gcc
             artifact: u-linux-x64
+            extra_flags: "-D_GNU_SOURCE"
 
           - name: linux-arm64
             os: ubuntu-latest
             cc: aarch64-linux-gnu-gcc
             artifact: u-linux-arm64
+            extra_flags: "-D_GNU_SOURCE"
             setup: |
               sudo apt-get update
               sudo apt-get install -y gcc-aarch64-linux-gnu
@@ -97,12 +99,13 @@ jobs:
             os: macos-13
             cc: clang
             artifact: u-macos-x64
-            extra_flags: "-target x86_64-apple-darwin"
+            extra_flags: "-target x86_64-apple-darwin -D_DARWIN_C_SOURCE"
 
           - name: macos-arm64
             os: macos-latest
             cc: clang
             artifact: u-macos-arm64
+            extra_flags: "-D_DARWIN_C_SOURCE"
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -136,7 +139,7 @@ jobs:
         run: |
           ${{ matrix.cc }} -Os \
             -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
-            -D_GNU_SOURCE -w -Wno-error=incompatible-pointer-types \
+            -w -Wno-error=incompatible-pointer-types \
             ${{ matrix.extra_flags || '' }} \
             ${{ matrix.extra_includes || '' }} \
             -I runtime/compiler/u2c/runtime -I runtime/runtime -I build \
