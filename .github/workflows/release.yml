@@ -42,6 +42,10 @@ jobs:
           path: build/compiler.c
 
   # ── Stage 2: Native builds (matrix) ────────────────────────────
+  #
+  # The selfhost compiler only needs libtommath for bignum.
+  # Sodium, PCRE2 and zlib are webserver-runtime deps — stubbed out
+  # via -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB.
   build:
     name: ${{ matrix.name }}
     needs: generate
@@ -53,58 +57,35 @@ jobs:
             os: ubuntu-latest
             cc: gcc
             artifact: u-linux-x64
-            setup: sudo apt-get update && sudo apt-get install -y zlib1g-dev libpcre2-dev
 
           - name: linux-arm64
             os: ubuntu-latest
             cc: aarch64-linux-gnu-gcc
             artifact: u-linux-arm64
-            extra_flags: ""
             setup: |
               sudo apt-get update
               sudo apt-get install -y gcc-aarch64-linux-gnu
-              wget -q https://zlib.net/zlib-1.3.1.tar.gz
-              tar xzf zlib-1.3.1.tar.gz && cd zlib-1.3.1
-              CC=aarch64-linux-gnu-gcc CHOST=aarch64-linux-gnu ./configure --static
-              make -j$(nproc) && sudo make install prefix=/usr/aarch64-linux-gnu && cd ..
-              wget -q https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.42/pcre2-10.42.tar.gz
-              tar xzf pcre2-10.42.tar.gz && cd pcre2-10.42
-              CC=aarch64-linux-gnu-gcc ./configure --host=aarch64-linux-gnu --enable-static --disable-shared
-              make -j$(nproc) && sudo make install prefix=/usr/aarch64-linux-gnu && cd ..
-            extra_includes: "-I /usr/aarch64-linux-gnu/include"
-            extra_libs: "-L /usr/aarch64-linux-gnu/lib"
 
           - name: macos-x64
             os: macos-13
             cc: clang
             artifact: u-macos-x64
             extra_flags: "-target x86_64-apple-darwin"
-            setup: brew install pcre2 zlib libtommath
 
           - name: macos-arm64
             os: macos-latest
             cc: clang
             artifact: u-macos-arm64
-            setup: brew install pcre2 zlib libtommath
 
           - name: windows-x64
             os: ubuntu-latest
             cc: x86_64-w64-mingw32-gcc
             artifact: u-windows-x64
             ext: ".exe"
-            extra_flags: "-DPXR_NO_SODIUM"
+            extra_includes: "-I compat/win32"
             setup: |
-              sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
-              wget -q https://zlib.net/zlib-1.3.1.tar.gz
-              tar xzf zlib-1.3.1.tar.gz && cd zlib-1.3.1
-              CC=x86_64-w64-mingw32-gcc AR=x86_64-w64-mingw32-ar RANLIB=x86_64-w64-mingw32-ranlib ./configure --static
-              make -j$(nproc) && cd ..
-              wget -q https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.42/pcre2-10.42.tar.gz
-              tar xzf pcre2-10.42.tar.gz && cd pcre2-10.42
-              CC=x86_64-w64-mingw32-gcc ./configure --host=x86_64-w64-mingw32 --enable-static --disable-shared
-              make -j$(nproc) && cd ..
-            extra_includes: "-I zlib-1.3.1 -I pcre2-10.42/src"
-            extra_libs: "zlib-1.3.1/libz.a pcre2-10.42/.libs/libpcre2-8.a"
+              sudo apt-get update
+              sudo apt-get install -y gcc-mingw-w64-x86-64
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -118,40 +99,34 @@ jobs:
           path: build
 
       - name: Setup dependencies
+        if: matrix.setup
         run: ${{ matrix.setup }}
 
       - name: Build libtommath
         run: |
-          if ! command -v pkg-config >/dev/null || ! pkg-config --exists libtommath 2>/dev/null; then
-            git clone --depth 1 https://github.com/libtom/libtommath.git /tmp/ltm
-            cd /tmp/ltm
-            ${{ matrix.cc }} ${{ matrix.extra_flags || '' }} -O2 -w -c *.c
-            ar rcs libtommath.a *.o
-            echo "LTM_I=-I /tmp/ltm" >> $GITHUB_ENV
-            echo "LTM_L=/tmp/ltm/libtommath.a" >> $GITHUB_ENV
-          else
-            echo "LTM_I=" >> $GITHUB_ENV
-            echo "LTM_L=-ltommath" >> $GITHUB_ENV
-          fi
+          git clone --depth 1 https://github.com/libtom/libtommath.git /tmp/ltm
+          cd /tmp/ltm
+          ${{ matrix.cc }} ${{ matrix.extra_flags || '' }} -O2 -w -c *.c
+          # Use the matching ar for cross-compilers
+          AR=ar
+          case "${{ matrix.cc }}" in
+            aarch64-linux-gnu-gcc) AR=aarch64-linux-gnu-ar ;;
+            x86_64-w64-mingw32-gcc) AR=x86_64-w64-mingw32-ar ;;
+          esac
+          $AR rcs libtommath.a *.o
 
       - name: Compile
         run: |
-          RUNTIME_I="-I runtime/compiler/u2c/runtime -I runtime/runtime -I build"
-          LIBS="$LTM_L -lm -lpthread"
-
-          # Add optional libs
-          if ! echo "${{ matrix.extra_flags || '' }}" | grep -q PXR_NO_SODIUM; then
-            LIBS="$LIBS -lsodium" 2>/dev/null || true
-          fi
-          echo "${{ matrix.extra_libs || '' }}" | grep -q pcre2 || LIBS="$LIBS -lpcre2-8" 2>/dev/null || true
-          echo "${{ matrix.extra_libs || '' }}" | grep -q libz || LIBS="$LIBS -lz" 2>/dev/null || true
-
-          ${{ matrix.cc }} -Os -DPX_SELFHOST -D_GNU_SOURCE -w \
+          ${{ matrix.cc }} -Os \
+            -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
+            -D_GNU_SOURCE -w \
             ${{ matrix.extra_flags || '' }} \
-            $RUNTIME_I $LTM_I ${{ matrix.extra_includes || '' }} \
+            ${{ matrix.extra_includes || '' }} \
+            -I runtime/compiler/u2c/runtime -I runtime/runtime -I build \
+            -I /tmp/ltm \
             -o ${{ matrix.artifact }}${{ matrix.ext || '' }} \
             build/compiler.c \
-            $LIBS ${{ matrix.extra_libs || '' }}
+            /tmp/ltm/libtommath.a -lm
 
           strip ${{ matrix.artifact }}${{ matrix.ext || '' }} 2>/dev/null || true
           ls -lh ${{ matrix.artifact }}${{ matrix.ext || '' }}
@@ -227,9 +202,10 @@ jobs:
           cd $GITHUB_WORKSPACE
 
           /tmp/cosmocc/bin/cosmocc -Os \
-            -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -D_GNU_SOURCE -w \
+            -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
+            -D_GNU_SOURCE -w \
             -I runtime/compiler/u2c/runtime -I runtime/runtime -I build -I /tmp/ltm \
-            -o u-cosmo build/compiler.c /tmp/ltm/libtommath.a -lm -lz
+            -o u-cosmo build/compiler.c /tmp/ltm/libtommath.a -lm
 
           ls -lh u-cosmo
           tar czf u-cosmo.tar.gz u-cosmo
